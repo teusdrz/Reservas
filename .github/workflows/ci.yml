@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Lint, typecheck e testes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Instala dependências (sem scripts de terceiros)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Formatação
+        run: npm run format:check
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Testes (unitários + integração com MongoDB real via Testcontainers)
+        run: npm test -- --ci --coverage
+
+      - name: Publica cobertura
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage/
+          retention-days: 7
+
+  image:
+    name: Build da imagem Docker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: seat-reservation:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test da imagem
+        run: |
+          IMAGE=seat-reservation:${{ github.sha }}
+          # Não pode rodar como root.
+          test "$(docker run --rm --entrypoint id "$IMAGE" -u)" != "0"
+          # Os dois entrypoints existem na imagem final.
+          docker run --rm --entrypoint node "$IMAGE" -e \
+            "for (const f of ['dist/apps/api/main.js','dist/apps/worker/main.js','dist/shared/infrastructure/observability/instrumentation.js']) require('fs').accessSync(f)"
+          docker image ls "$IMAGE" --format 'Tamanho da imagem: {{.Size}}'

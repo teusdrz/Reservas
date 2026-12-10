@@ -1,0 +1,14 @@
+.git
+.github
+node_modules
+dist
+coverage
+test
+docs
+infra
+k6
+scripts
+*.md
+.env
+.env.*
+compose.yaml

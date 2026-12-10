@@ -1,0 +1,50 @@
+# Sobe a pilha completa (3 APIs + 2 workers) e roda os cenários do k6 e o chaos test,
+# exatamente como a avaliação automática.
+name: E2E (pilha completa + k6)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sobe a pilha
+        run: docker compose up -d --build --scale api=3 --scale worker=2 --wait --wait-timeout 300
+
+      - name: Smoke
+        run: curl -fsS http://localhost:8080/health/ready
+
+      - name: Cenários k6
+        run: |
+          if [ ! -d k6 ]; then echo "::warning::pasta k6/ ausente"; exit 0; fi
+          for scenario in double-booking lost-update idempotency; do
+            echo "::group::k6 $scenario"
+            docker run --rm --network host -v "$PWD/k6:/scripts:ro" grafana/k6:2.4.0 run "/scripts/$scenario.js"
+            echo "::endgroup::"
+          done
+
+      - name: Chaos (derruba um worker no meio do processamento)
+        run: |
+          if [ ! -f scripts/chaos.sh ]; then echo "::warning::scripts/chaos.sh ausente"; exit 0; fi
+          bash scripts/chaos.sh
+
+      - name: Logs em caso de falha
+        if: failure()
+        run: docker compose logs --no-color --tail=300 api worker lb
+
+      - name: Derruba a pilha
+        if: always()
+        run: docker compose down -v

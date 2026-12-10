@@ -1,0 +1,68 @@
+# Regras de alerta (aparecem em Grafana → Alerting, como regras do data source).
+# Orientadas a sintomas que o usuário sente e a riscos para as regras de negócio.
+groups:
+  - name: seat-reservation-slo
+    rules:
+      - alert: ApiHighErrorRate
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{status_code=~"5.."}[5m]))
+            / clamp_min(sum(rate(http_server_request_duration_seconds_count[5m])), 1e-9) > 0.02
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: 'Mais de 2% das requisições com erro 5xx'
+          runbook: 'docs/runbook.md#api-com-erros-5xx'
+
+      - alert: ApiHighLatencyP95
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket[5m]))) > 0.5
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: 'p95 da API acima de 500ms'
+
+      - alert: ApiAllReplicasDown
+        expr: absent(up{job="reservation-api"} == 1)
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: 'Nenhuma réplica da API respondendo ao Prometheus'
+
+  - name: seat-reservation-business
+    rules:
+      - alert: ReservationsStuckPending
+        expr: max(reservations_pending_oldest_age_seconds) > 300
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: 'Reserva PENDING há mais de 5 minutos (worker parado ou expiração falhando)'
+          runbook: 'docs/runbook.md#reservas-presas-em-pending'
+
+      - alert: PaymentWorkersDown
+        expr: absent(up{job="reservation-worker"} == 1)
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: 'Nenhum worker de pagamento ativo'
+
+      - alert: DeadLetterQueueNotEmpty
+        expr: max(rabbitmq_queue_messages{queue="payments.reservation-created.dlq"}) > 0
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: 'Há mensagens na DLQ de pagamentos'
+          runbook: 'docs/runbook.md#mensagens-na-dlq'
+
+      - alert: OutboxBacklog
+        expr: max(outbox_pending_messages) > 100
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: 'Outbox acumulando mensagens (broker indisponível?)'
+
+      - alert: HighSeatConflictRate
+        expr: sum(rate(http_server_errors_total{code="SEAT_UNAVAILABLE"}[5m])) > 50
+        for: 10m
+        labels: { severity: info }
+        annotations:
+          summary: 'Muitos conflitos de assento (alta demanda; considerar fila virtual)'

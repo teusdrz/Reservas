@@ -1,0 +1,47 @@
+# Provisionamento por arquivo: nada de cliques. `$$` escapa a interpolação de env.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    jsonData:
+      timeInterval: 5s
+      manageAlerts: true
+
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    jsonData:
+      maxLines: 1000
+      # Link log → trace: extrai o trace_id do JSON da linha.
+      derivedFields:
+        - name: trace_id
+          datasourceUid: tempo
+          matcherRegex: '"trace_id":"([a-f0-9]{32})"'
+          url: '$${__value.raw}'
+          urlDisplayLabel: Abrir trace no Tempo
+
+  - name: Tempo
+    uid: tempo
+    type: tempo
+    access: proxy
+    url: http://tempo:3200
+    jsonData:
+      # Link trace → logs: todos os logs (API e worker) daquele trace.
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: '-5m'
+        spanEndTimeShift: '5m'
+        filterByTraceID: false
+        customQuery: true
+        query: '{service_name=~"reservation-api|reservation-worker"} |= "$${__trace.traceId}"'
+      nodeGraph:
+        enabled: true
+      search:
+        hide: false
