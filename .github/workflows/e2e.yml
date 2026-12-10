@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Sobe a pilha
         run: docker compose up -d --build --scale api=3 --scale worker=2 --wait --wait-timeout 300
